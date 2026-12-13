@@ -1,0 +1,35 @@
+name: kit
+
+# 只校验本 fork 新增的交付层；协议层由上游的 ci.yml 负责。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  delivery-layer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Shell syntax (install.sh)
+        run: bash -n install.sh
+      - name: Python syntax (qr2png.py)
+        run: python3 -m py_compile qr2png.py
+      - name: Required handoff files exist
+        run: |
+          set -e
+          for f in AGENTS.zh.md HANDOFF.txt install.sh qr2png.py deploy/ilink-bot.service deploy/README.md; do
+            test -s "$f" || { echo "missing: $f"; exit 1; }
+          done
+      - name: data/ must stay ignored
+        run: |
+          grep -q '^data/' .gitignore
+          if git ls-files | grep -qE '^(data/|session\.json)'; then
+            echo "登录凭证被提交了"; exit 1
+          fi
+      - name: settings self-check, no state touched
+        run: |
+          ILINK_DATA_DIR="$(mktemp -d)" bash install.sh --check

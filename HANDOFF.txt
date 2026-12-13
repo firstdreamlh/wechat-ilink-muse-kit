@@ -1,0 +1,19 @@
+把下面这段整段发给 Muse（连同这个压缩包一起发）：
+
+——
+帮我把微信接到你身上。压缩包里是 wechat-ilink-muse-bridge（腾讯官方 iLink 协议，
+Python 标准库实现，不需要 DSH、不需要公网 IP）。
+
+请先读包里的 AGENTS.zh.md，按它做，不要自己另起一套。要点：
+1. 先跑 bash install.sh --check 自检，别跳过。
+2. 登录只有一步需要我：你跑 python3 ilink.py qrcode，把二维码图片发给我，
+   我用一个单独的微信号扫。别代扫，别把 data/session.json 的内容贴出来。
+3. 扫完跑 python3 ilink.py bind，告诉我「10 分钟内给机器人发一条微信」。
+4. 驱动二选一：你有每 5 秒能跑的 hook 就用 examples/muse-hook/（大脑是你）；
+   没有就用 bash install.sh --service 跑常驻进程（大脑填 OpenAI 兼容接口）。
+5. 装完必须跑 python3 ilink.py health 和 python3 ilink.py smoke-test，
+   然后让我在微信里实发一句「在吗」，确认秒回、合并回复、正在输入都正常，
+   再把结果回给我。
+
+装的这个微信是独立的号，跟我现在用的那个不冲突，别去动别的服务。
+——

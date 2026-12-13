@@ -1,0 +1,22 @@
+[Unit]
+Description=iLink WeChat bot (wechat-ilink-muse-bridge, daemon --llm)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__HERE__
+EnvironmentFile=__ENV_FILE__
+Environment=ILINK_DATA_DIR=__DATA_DIR__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/env python3 __HERE__/daemon.py --llm
+Restart=on-failure
+RestartSec=10
+# session.json 是登录凭据，别让同机其他用户读到
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
