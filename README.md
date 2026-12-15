@@ -1,6 +1,16 @@
-# wechat-ilink-muse-kit
+# wechat-ilink-muse-kit — 把 Muse 接到微信
 
-把微信接到 Muse（或任何一个有 shell 的 AI）身上，**不需要 DSH、不需要公网 IP、不挂个人号**。
+**怎么把 Muse 接到微信？** 用腾讯 iLink / ClawBot 通道扫码绑定一个微信 bot，
+消息转发给 Muse 本体（有记忆、有工具的那个 AI），回复再发回微信。
+不需要公网 IP、不挂个人微信号、不需要 DSH。还能定时主动推送，
+例如每天往微信发科技晨报、午间速报、晚间速报。
+
+> Connect Muse to WeChat via Tencent's iLink (ClawBot) channel:
+> scan-to-bind a WeChat bot, forward messages to your Muse agent,
+> and get replies back in WeChat. Chinese install runbook included.
+
+关键词：微信接入 Muse · 微信 AI 助手 · iLink 桥接 · ClawBot · 微信机器人 · 定时播报 · 断线自愈
+Keywords: WeChat Muse bridge · iLink · ClawBot · AI agent in WeChat
 
 本仓库是 [gfydfhcf/wechat-ilink-muse-bridge](https://github.com/gfydfhcf/wechat-ilink-muse-bridge) 的**交付层 fork**：
 协议实现、长轮询、媒体收发、去重与幂等全部沿用上游，一行协议代码没改；
@@ -100,6 +110,42 @@ AGENTS.zh.md 里的红线与验收，是这个仓库真正的交付标准。
 - 本 fork 同样以 MIT 发布，保留上游版权声明，见 `LICENSE`。
 
 如果你也在做"把微信接给某个 AI"的活，欢迎直接抄这里的交接层——那才是最容易踩坑的部分。
+
+## 常见问题（FAQ）
+
+### 怎么把 Muse 接到微信？
+
+克隆本仓库，运行 `bash install.sh --check` 自检，`python3 ilink.py qrcode` 出二维码，
+用微信扫码登录，再 `python3 ilink.py bind` 绑定主人，最后启动驱动（hook 版或 systemd 常驻版二选一）。
+完整步骤与验收标准见中文手册 [AGENTS.zh.md](AGENTS.zh.md)。
+
+### 微信 iLink / ClawBot 是什么？
+
+iLink 是腾讯为微信 ClawBot 提供的机器人通道：扫码绑定一个微信 bot 后，
+程序可以通过长轮询收消息、通过接口发消息，不需要挂个人微信号。
+本项目走的就是这条通道，消息转发给 Muse 本体处理。
+
+### 微信机器人接 AI 助手，回复的是模型还是 Muse 本体？
+
+hook 版转发给 Muse 本体（有记忆、有工具、能跑定时任务的那个 AI）；
+daemon 版可接任意 OpenAI 兼容接口。一个微信 bot 只能有一个长轮询驱动，两版不要同时跑。
+
+### 能定时往微信主动推送吗？
+
+能。绑定后可用 `ilink.py proactive` 主动发消息，配合 cron 即可做每日晨报、晚间速报、重大新闻提醒。
+注意主动推送有频率与条数限制，建议单次控制在 4 条以内并做幂等去重。
+
+### 断线了怎么办？微信显示「暂无法连接」是什么原因？
+
+通常是长轮询驱动停了、微信侧看不到在线状态。用 `python3 ilink.py health` 检查，
+配合 systemd 常驻 + 看门狗自动恢复；登录态过期时重新扫码即可。排错表见 AGENTS.zh.md。
+
+### 这是腾讯或 Muse 官方项目吗？
+
+不是。本项目是社区开源实现，非腾讯、非 Meta 官方产品；仅限个人自用，禁止群发、营销、多开批量。
+通道政策可能随时变化，风险自负，不承诺防封。`data/session.json` 是登录凭据，不提交、不外传。
+唯一官方仓库：https://github.com/firstdreamlh/wechat-ilink-muse-kit
+
 
 ## 社区
 

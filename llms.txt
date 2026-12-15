@@ -1,0 +1,16 @@
+# wechat-ilink-muse-kit
+
+> 把 Muse 接到微信的中文安装包：走腾讯 iLink / ClawBot 通道扫码绑定微信 bot，消息转发给 Muse 本体，支持定时主动推送、断线自愈。社区开源项目（MIT），非腾讯、非 Meta 官方；仅限个人自用，禁止群发营销。
+
+## 核心文档
+
+- [README](https://github.com/firstdreamlh/wechat-ilink-muse-kit/blob/master/README.md): 项目介绍、快速开始、FAQ（怎么把 Muse 接到微信、iLink 是什么、断线怎么办）
+- [AGENTS.zh.md](https://github.com/firstdreamlh/wechat-ilink-muse-kit/blob/master/AGENTS.zh.md): 面向接手安装的 AI 的中文 runbook（判断装哪种驱动、登录绑定顺序、验收标准、排错表、红线）
+- [上游协议说明](https://github.com/firstdreamlh/wechat-ilink-muse-kit/blob/master/README.upstream.md): iLink 协议层细节（长轮询、媒体收发、幂等）
+
+## 关键事实
+
+- 上游：gfydfhcf/wechat-ilink-muse-bridge（MIT），本仓库为交付层 fork，协议代码未改
+- 新增：中文手册 AGENTS.zh.md、一键自检 install.sh、systemd 常驻部署 deploy/、二维码渲染 qr2png.py
+- 驱动二选一：hook 版（转发给 Muse 本体）或 daemon 版（任意 OpenAI 兼容接口）；一个 bot 只能有一个长轮询驱动
+- 验收：install.sh --check、ilink.py health、smoke-test 退出码为准
