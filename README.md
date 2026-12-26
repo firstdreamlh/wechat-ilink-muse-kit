@@ -13,9 +13,17 @@
 Keywords: WeChat Muse bridge · iLink · ClawBot · AI agent in WeChat
 
 本仓库是 [gfydfhcf/wechat-ilink-muse-bridge](https://github.com/gfydfhcf/wechat-ilink-muse-bridge) 的**交付层 fork**：
-协议实现、长轮询、媒体收发、去重与幂等全部沿用上游，一行协议代码没改；
-我们只补齐"交给另一个 AI 去装"时真正会卡住的那几块——中文手册、一键自检、
-没有 hook 运行时的常驻部署、以及服务端只给链接不给图片时的二维码渲染。
+iLink 协议实现、长轮询、媒体收发、去重与幂等全部沿用上游，协议与登录态逻辑没改；
+我们补齐"交给另一个 AI 去装"时真正会卡住的那几块——中文手册、一键自检、
+没有 hook 运行时的常驻部署、服务端只给链接不给图片时的二维码渲染，
+以及 v1.1 的主动推送配额计数与失败自动补发。
+
+![微信里和 Muse 对话](docs/demo-chat-1.jpg)
+
+> **v1.1.0（2026-12-26）**：主动推送配额计数 + `prepare failed` 自动入队补发、
+> 保活看门狗说明、定时播报推荐配置、版本检查改指本仓库。详见 [CHANGELOG.md](CHANGELOG.md)。
+> 想收到更新提醒请用 **Watch → Releases**，Star 不会推送更新。
+> 这是做任务的入口，不是闲聊机器人；非官方、仅个人自用、禁群发。
 
 ```bash
 bash install.sh --check     # 环境 + 协议层自检，不改登录态
@@ -43,6 +51,21 @@ AES 加密的媒体上传下载、发送幂等账本、主人白名单、告警�
 | `install.sh` | 一键自检与部署：Python 版本、依赖、数据目录权限、`ilink.py preflight`；`--service` 生成 systemd 单元（支持 `--user`），`--check` 只看不改。 |
 | `qr2png.py` | 只拿到 `QR_URL` 时把链接渲染成 PNG：优先 `qrencode`，其次 `pip install 'qrcode[pil]'`，都没有就打印链接并退出 2。 |
 | `deploy/` | systemd 单元模板 + 无 hook 环境下的常驻部署说明。 |
+| `docs/watchdog-keepalive.md` | v1.1：保活单元消失时的看门狗自动恢复做法（自动恢复，非根治）。 |
+| `docs/broadcast-config.md` | v1.1：定时播报省配额配置（每班 2 气泡、选稿三闸、未送达处理）。 |
+| `CHANGELOG.md` | 版本变更记录；订阅更新请 Watch 本仓库 Releases。 |
+
+## 与上游原版的差异
+
+| | 上游 gfydfhcf/wechat-ilink-muse-bridge | 本仓库 wechat-ilink-muse-kit |
+| --- | --- | --- |
+| iLink 协议 / 登录态 | 原实现 | 沿用，未改 |
+| 安装手册 | 英文 AGENTS.md | 另加中文 runbook AGENTS.zh.md + HANDOFF.txt |
+| 一键自检 / 部署 | 无 | install.sh（--check / --service）+ deploy/ |
+| 二维码只给链接时 | 打印 QR_URL | qr2png.py 渲染成 PNG |
+| 主动推送超配额 | 发送失败即失败 | v1.1：配额计数 + 失败入队、主人发消息后自动补发 |
+| 版本检查指向 | 上游仓库 | v1.1：本仓库（Watch Releases 收更新） |
+| 掉线恢复 | systemd 常驻 | 另加看门狗 + 快速守卫说明（自动恢复，非根治） |
 
 上游原有文件全部保留，上游的英文手册在 `AGENTS.md`，中文协议说明在 `README.upstream.md`。
 
@@ -94,7 +117,7 @@ python3 ilink.py smoke-test    # 端到端：登录探活 → 收消息就绪 �
 ## 目录
 
 ```
-ilink.py              iLink 协议客户端（上游，未改）
+ilink.py              iLink 协议客户端（上游基线 1.3.2 + v1.1 配额补发补丁）
 daemon.py             独立常驻驱动（上游，示例级）
 examples/muse-hook/   hook 驱动（上游，生产级）
 deploy/               本 fork 新增：systemd 与常驻部署
@@ -133,12 +156,15 @@ daemon 版可接任意 OpenAI 兼容接口。一个微信 bot 只能有一个长
 ### 能定时往微信主动推送吗？
 
 能。绑定后可用 `ilink.py proactive` 主动发消息，配合 cron 即可做每日晨报、晚间速报、重大新闻提醒。
-注意主动推送有频率与条数限制，建议单次控制在 4 条以内并做幂等去重。
+主动推送每个上下文窗口约 4 条，超额服务端回 `prepare failed`；v1.1 起桥接会计数、
+把失败消息入队，主人发消息刷新窗口后自动按顺序补发。播报排版与气泡预算见
+[docs/broadcast-config.md](docs/broadcast-config.md)。
 
 ### 断线了怎么办？微信显示「暂无法连接」是什么原因？
 
 通常是长轮询驱动停了、微信侧看不到在线状态。用 `python3 ilink.py health` 检查，
-配合 systemd 常驻 + 看门狗自动恢复；登录态过期时重新扫码即可。排错表见 AGENTS.zh.md。
+配合 systemd 常驻 + 看门狗自动恢复（做法见 [docs/watchdog-keepalive.md](docs/watchdog-keepalive.md)，
+是自动恢复不是根治）；登录态过期时重新扫码即可。排错表见 AGENTS.zh.md。
 
 ### 这是腾讯或 Muse 官方项目吗？
 

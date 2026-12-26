@@ -10,7 +10,8 @@
 
 ## 关键事实
 
-- 上游：gfydfhcf/wechat-ilink-muse-bridge（MIT），本仓库为交付层 fork，协议代码未改
+- 上游：gfydfhcf/wechat-ilink-muse-bridge（MIT），本仓库为交付层 fork，iLink 协议与登录态逻辑未改
+- v1.1.0（2026-12-26）：主动推送配额计数 + prepare failed 自动入队补发、保活看门狗说明、定时播报推荐配置、版本检查改指本仓库（Watch Releases 收更新，Star 不推送）
 - 新增：中文手册 AGENTS.zh.md、一键自检 install.sh、systemd 常驻部署 deploy/、二维码渲染 qr2png.py
 - 驱动二选一：hook 版（转发给 Muse 本体）或 daemon 版（任意 OpenAI 兼容接口）；一个 bot 只能有一个长轮询驱动
 - 验收：install.sh --check、ilink.py health、smoke-test 退出码为准

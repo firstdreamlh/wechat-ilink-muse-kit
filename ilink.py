@@ -81,6 +81,9 @@ SEND_LEDGER_FILE = os.path.join(BRIDGE, "send_ledger.json")  # idempotency key -
 SEND_LEDGER_LOCK_FILE = os.path.join(BRIDGE, "send_ledger.lock")  # inter-process lock for keyed sends
 SEND_AUDIT_CAP = 1000  # audit lines kept; older lines are trimmed on write
 SEND_LEDGER_TTL = 86400  # ledger entries older than this are pruned on write
+PROACTIVE_QUOTA_FILE = os.path.join(BRIDGE, "proactive_quota.json")  # owner -> {count, queue:[{key,text,at}]}
+PROACTIVE_QUOTA_LOCK_FILE = os.path.join(BRIDGE, "proactive_quota.lock")
+PROACTIVE_QUOTA_LIMIT = 4  # successful proactive bubbles per context_token refresh (observed iLink cap)
 DELIVERY_PENDING_FILE = os.path.join(BRIDGE, "delivery_pending.json")  # message_id -> {to, client_id, at, kind}: sent, echo not yet seen
 DELIVERY_ECHO_TIMEOUT = 120  # seconds without an echo before a sent message is reported no_echo
 DELIVERY_PENDING_CAP = 200  # entries kept; oldest pruned first on write
@@ -342,15 +345,15 @@ def cmd_prune_media(max_age_days=MEDIA_PRUNE_MAX_AGE_DAYS,
 # release — a forgotten bump makes every deployment report itself
 # outdated forever, since the check compares this constant with the
 # latest release tag.
-VERSION = "1.3.2"
+VERSION = "1.1.0"  # kit version; upstream bridge base 1.3.2
 # iLink protocol channel version, following upstream
 # @tencent-weixin/openclaw-weixin 2.4.10 (2026-10-11). Upstream sends
 # its own package version here; this bridge used to hardcode "1.0.2"
 # and the server still accepted it, but the declared client is then
 # years behind. Bumped 2026-11-23 by user decision.
 CHANNEL_VERSION = "2.4.10"
-VERSION_CHECK_URL = ("https://api.github.com/repos/gfydfhcf/"
-                     "wechat-ilink-muse-bridge/releases/latest")
+VERSION_CHECK_URL = ("https://api.github.com/repos/firstdreamlh/"
+                     "wechat-ilink-muse-kit/releases/latest")
 VERSION_NOTIFY_FILE = os.path.join(BRIDGE, "version_notify.json")
 
 
@@ -405,7 +408,7 @@ def _update_notify_text(tag, rel):
     else:
         lines.append("【更新内容】（本次无更新说明）")
     url = rel.get("html_url") or (
-        "https://github.com/gfydfhcf/wechat-ilink-muse-bridge"
+        "https://github.com/firstdreamlh/wechat-ilink-muse-kit"
         f"/releases/tag/{tag}")
     lines.append(f"详情：{url}")
     lines.append("回「安装更新」我就在后台装好告诉你，回「暂时别了」就先不装。")
@@ -656,12 +659,12 @@ def _clear_update_offer():
 # A deployment's local BRIDGE override is preserved across the swap
 # (the release file always carries the repo default); see
 # _preserve_bridge.
-UPDATE_RAW_BASE = ("https://raw.githubusercontent.com/gfydfhcf/"
-                   "wechat-ilink-muse-bridge")
-UPDATE_COMPARE_URL = ("https://api.github.com/repos/gfydfhcf/"
-                      "wechat-ilink-muse-bridge/compare")
-UPDATE_RELEASE_URL = ("https://api.github.com/repos/gfydfhcf/"
-                      "wechat-ilink-muse-bridge/releases/tags")
+UPDATE_RAW_BASE = ("https://raw.githubusercontent.com/firstdreamlh/"
+                   "wechat-ilink-muse-kit")
+UPDATE_COMPARE_URL = ("https://api.github.com/repos/firstdreamlh/"
+                      "wechat-ilink-muse-kit/compare")
+UPDATE_RELEASE_URL = ("https://api.github.com/repos/firstdreamlh/"
+                      "wechat-ilink-muse-kit/releases/tags")
 
 
 def _release_ilink_sha256(head):
@@ -1822,6 +1825,7 @@ def cmd_poll():
     quote_cache = None  # L2: lazy — loaded on the first ref_msg, not every round
     pending_entries = {}
     pending_svr = {}
+    inbound_owners = []  # allowlisted senders this round (quota reset)
     echo_ids = set()  # bot message_ids echoed back this round (delivery confirmations)
     for m in fresh:
         if m.get("message_type") == 2:
@@ -1877,6 +1881,8 @@ def cmd_poll():
             contacts.setdefault(from_id, {}).update(
                 {"context_token": ctx, "updated_at": int(time.time())})
             contacts_dirty = True
+        if from_id and from_id not in inbound_owners:
+            inbound_owners.append(from_id)
         cache_parts = []
         cache_kinds = []
         cache_media_path = None
@@ -1967,6 +1973,11 @@ def cmd_poll():
     # Async echo check (issue #8, item 3): confirm sent messages
     # against this round's echoes; never raises, never resends.
     _check_delivery_pending(echo_ids)
+    # Inbound owner message = fresh context_token: reset the proactive
+    # quota count and auto-resend queued prepare-failed texts (FIFO,
+    # quota-capped). Contacts (new ctx) are already saved above.
+    for _owner in inbound_owners:
+        _proactive_reset_and_flush(_owner)
     # Two-phase commit: do NOT advance the cursor or record seen ids
     # here. The caller (hook script / daemon) queues the batch durably,
     # then submits the commit block below via `ilink.py commit`. A crash
@@ -2423,6 +2434,174 @@ def _validate_send_text(text):
     return None
 
 
+# --- Proactive quota count + auto-resend queue ---------------------------
+# iLink allows ~4 proactive bubbles per context_token; beyond that the
+# server answers ret=-2 'prepare failed' until the owner messages again
+# (fresh context_token). We count successful proactive sends per owner
+# since their last inbound message (reset in cmd_poll), persist texts
+# that failed with prepare-failed into a per-owner FIFO queue (deduped
+# by idempotency key), and flush the queue in order when an inbound
+# message refreshes the context — at most PROACTIVE_QUOTA_LIMIT sends,
+# the remainder stays queued for the next refresh. State lives in the
+# data dir (0600, contains owner ids + message text: private like
+# contacts.json). A corrupt state file is never overwritten.
+
+_quota_lock_state = threading.local()
+_quota_flushing = threading.local()
+
+
+@contextlib.contextmanager
+def _proactive_quota_lock():
+    state = _quota_lock_state
+    if getattr(state, "depth", 0) > 0:
+        state.depth += 1
+        try:
+            yield
+        finally:
+            state.depth -= 1
+        return
+    fd = None
+    if fcntl is not None:
+        fd = os.open(PROACTIVE_QUOTA_LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except Exception:
+            os.close(fd)
+            raise
+    state.depth = 1
+    try:
+        yield
+    finally:
+        state.depth = 0
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+def _load_proactive_quota():
+    try:
+        with open(PROACTIVE_QUOTA_FILE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"proactive quota state unreadable: {e}", file=sys.stderr)
+        return {}
+
+
+def _save_proactive_quota(state):
+    if not _json_file_readable(PROACTIVE_QUOTA_FILE):
+        print("proactive quota state corrupt; not overwriting",
+              file=sys.stderr)
+        return False
+    _atomic_write(PROACTIVE_QUOTA_FILE,
+                  lambda f: json.dump(state, f, ensure_ascii=False))
+    return True
+
+
+def _quota_entry(state, owner):
+    ent = state.get(owner)
+    if not isinstance(ent, dict):
+        ent = {}
+        state[owner] = ent
+    if not isinstance(ent.get("count"), int):
+        ent["count"] = 0
+    if not isinstance(ent.get("queue"), list):
+        ent["queue"] = []
+    return ent
+
+
+def _proactive_quota_count(owner):
+    with _proactive_quota_lock():
+        return _quota_entry(_load_proactive_quota(), owner)["count"]
+
+
+def _proactive_quota_note_success(owner):
+    try:
+        with _proactive_quota_lock():
+            state = _load_proactive_quota()
+            ent = _quota_entry(state, owner)
+            ent["count"] += 1
+            ent["updated_at"] = int(time.time())
+            _save_proactive_quota(state)
+    except Exception as e:  # counting must never fail a delivered send
+        print(f"proactive quota count failed: {e}", file=sys.stderr)
+
+
+def _proactive_enqueue(owner, text, key):
+    """Queue a prepare-failed proactive text for auto-resend.
+    Deduped by key (same key already queued = no second copy).
+    Returns True when the text is queued (or already was)."""
+    if getattr(_quota_flushing, "active", False):
+        return False  # flush loop re-queues the head itself, in order
+    try:
+        with _proactive_quota_lock():
+            state = _load_proactive_quota()
+            ent = _quota_entry(state, owner)
+            if any(isinstance(q, dict) and q.get("key") == key
+                   for q in ent["queue"]):
+                return True
+            ent["queue"].append({"key": key, "text": text,
+                                 "at": int(time.time())})
+            return _save_proactive_quota(state)
+    except Exception as e:
+        print(f"proactive enqueue failed: {e}", file=sys.stderr)
+        return False
+
+
+def _is_prepare_failed(data):
+    return isinstance(data, dict) and (
+        data.get("ret") == -2
+        or "prepare failed" in str(data.get("errmsg", "")))
+
+
+def _proactive_reset_and_flush(owner):
+    """Owner messaged us: context refreshed, quota count resets to 0,
+    then queued texts resend in FIFO order up to the quota limit.
+    A failed resend stops the flush with the head restored to the
+    front of the queue; leftovers wait for the next inbound message.
+    Never raises into cmd_poll (its stdout is a JSON channel)."""
+    try:
+        with _proactive_quota_lock():
+            state = _load_proactive_quota()
+            ent = _quota_entry(state, owner)
+            ent["count"] = 0
+            ent["updated_at"] = int(time.time())
+            _save_proactive_quota(state)
+        _quota_flushing.active = True
+        try:
+            while _proactive_quota_count(owner) < PROACTIVE_QUOTA_LIMIT:
+                with _proactive_quota_lock():
+                    state = _load_proactive_quota()
+                    ent = _quota_entry(state, owner)
+                    if not ent["queue"]:
+                        return
+                    head = ent["queue"].pop(0)
+                    _save_proactive_quota(state)
+                # cmd_poll's stdout is a JSON channel: resend chatter
+                # (PROACTIVE_OK etc.) goes to stderr, never stdout.
+                with contextlib.redirect_stdout(sys.stderr):
+                    code = cmd_proactive(owner, head.get("text", ""),
+                                         key=head.get("key"))
+                if code != 0:
+                    with _proactive_quota_lock():
+                        state = _load_proactive_quota()
+                        ent = _quota_entry(state, owner)
+                        if not any(isinstance(q, dict)
+                                   and q.get("key") == head.get("key")
+                                   for q in ent["queue"]):
+                            ent["queue"].insert(0, head)
+                            _save_proactive_quota(state)
+                    return
+        finally:
+            _quota_flushing.active = False
+    except Exception as e:
+        print(f"proactive auto-resend failed: {e}", file=sys.stderr)
+
+
 @_keyed_send_locked
 def cmd_proactive(to_user_id, text, key=None):
     """主动推送：先用缓存的 context_token，失败则去掉 token 重试一次。"""
@@ -2476,6 +2655,7 @@ def cmd_proactive(to_user_id, text, key=None):
                     error=type(e).__name__, attempt=1)
         print(f"SEND_ERROR:{e}")
         return 1
+    first_prepare_failed = _is_prepare_failed(data)
     retry = _proactive_needs_tokenless_retry(data, require_message_id=True)
     _audit_send("proactive", to_user_id, client_id,
                 "app_error" if retry else "ok",
@@ -2500,6 +2680,10 @@ def cmd_proactive(to_user_id, text, key=None):
         if outcome2 == "token_expired":
             return _report_token_status()
         if outcome2 != "ok":
+            if first_prepare_failed or _is_prepare_failed(data):
+                qkey = key or f"auto-{client_id}"
+                if _proactive_enqueue(to_user_id, text, qkey):
+                    print(f"PROACTIVE_QUEUED:{qkey}")
             print(f"PROACTIVE_FAILED:{str(data)[:200]}")
             return 1
     if key:
@@ -2523,6 +2707,7 @@ def cmd_proactive(to_user_id, text, key=None):
         _record_delivery_pending(str(data["message_id"]), to_user_id,
                                  client_id, "text")
     _clear_token_stale()
+    _proactive_quota_note_success(to_user_id)
     print("PROACTIVE_OK")
     return 0
 
