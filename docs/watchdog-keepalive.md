@@ -36,3 +36,20 @@
 - 恢复动作只碰单元与进程，不碰 `data/session.json` 登录凭据；
   登录态过期（`TOKEN_EXPIRED`）只能主人重新扫码，看门狗救不了。
 - 升级桥接代码仍须主人确认，看门狗只负责把现有版本拉起来，不自动更新。
+
+## v1.2 自愈守卫（推荐）
+
+旧做法是守卫发现掉线后唤醒 agent 来恢复；agent 不在线时微信会一直
+显示「暂无法连接」。v1.2 的 `examples/muse-hook/ilink-presence-guard.sh`
+把恢复动作写进守卫本身：
+
+1. 每 15 秒检查保活心跳（`ilink-presence-heartbeat`，90 秒内新鲜为正常）；
+2. 掉线时先自愈：从 home 备份目录（默认 `~/wechat-bridge/deploy-local/`，
+   可用 `ILINK_UNIT_BACKUP_DIR` 改）把 systemd 单元复制回 `/etc/systemd/system/`，
+   `daemon-reload` 后 `enable` + `restart` 服务；
+3. 注意必须 restart 不能只 start：VM 重启后服务可能显示 active 但心跳卡住；
+4. 自愈成功静默，失败才唤醒 agent 报告。
+
+前提：单元文件备份放在 home 下（VM 替换不清 home，只清 /etc）。
+停服务实测自愈约 8 秒。机器重启期间守卫本身也停，恢复后第一轮即自愈；
+重启窗口内的短暂断连无法避免，但不需要人发消息或 agent 在线。

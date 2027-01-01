@@ -1,0 +1,21 @@
+本包相对上游的改动（2026-12-13）
+=================================
+
+上游：https://github.com/gfydfhcf/wechat-ilink-muse-bridge
+基线：commit 1c3d848（Add community adaptations section linking the Grok Bot adaptation (#10)）
+
+新增（未改动 ilink.py / daemon.py 的任何协议逻辑，测试照旧可跑）：
+
+1. AGENTS.zh.md    中文安装手册，面向「接手安装的 AI」写成自包含 runbook：
+                   判断装 hook 还是常驻、登录与绑定顺序、验收标准、排错表、红线。
+2. HANDOFF.txt     主人直接复制给 AI 的一段话（连同本包一起发）。
+3. install.sh      一键自检与部署：python/依赖/数据目录/preflight；
+                   --service 生成 systemd 单元（支持 --user），--check 只看不改。
+4. qr2png.py       服务端只给 QR_URL（没给图片）时，把链接渲染成 PNG 再发给人扫。
+                   依赖次序：qrencode → python qrcode → 都没有就打印链接并退出 2。
+5. deploy/         systemd 单元模板 + 无 hook 环境下的常驻部署说明。
+6. CHANGES-本包.txt 本文件。
+
+注意：
+- 一个微信 bot 只能有一个长轮询驱动（hook 与 daemon 不能同时跑）。
+- data/ 里是登录凭据（session.json），不要提交、不要外传、不要贴到对话里。

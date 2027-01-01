@@ -16,12 +16,13 @@ Keywords: WeChat Muse bridge · iLink · ClawBot · AI agent in WeChat
 iLink 协议实现、长轮询、媒体收发、去重与幂等全部沿用上游，协议与登录态逻辑没改；
 我们补齐"交给另一个 AI 去装"时真正会卡住的那几块——中文手册、一键自检、
 没有 hook 运行时的常驻部署、服务端只给链接不给图片时的二维码渲染，
-以及 v1.1 的主动推送配额计数与失败自动补发。
+以及主动推送配额计数、失败自动补发与断线自愈守卫。
 
 ![微信里和 Muse 对话](docs/demo-chat-1.jpg)
 
-> **v1.1.0（2026-12-26）**：主动推送配额计数 + `prepare failed` 自动入队补发、
-> 保活看门狗说明、定时播报推荐配置、版本检查改指本仓库。详见 [CHANGELOG.md](CHANGELOG.md)。
+> **v1.2.0（2027-01-01）**：上游基线升到 1.3.4（hybrid 常驻驱动、keeper 自愈、
+> 安全修复），本地配额+补发队列移植保留（新增网络异常入队、12 小时 TTL），
+> 新增守卫自愈脚本：VM 重启清掉 systemd 单元后 15 秒内自动恢复。详见 [CHANGELOG.md](CHANGELOG.md)。
 > 想收到更新提醒请用 **Watch → Releases**，Star 不会推送更新。
 > 这是做任务的入口，不是闲聊机器人；非官方、仅个人自用、禁群发。
 
@@ -117,7 +118,7 @@ python3 ilink.py smoke-test    # 端到端：登录探活 → 收消息就绪 �
 ## 目录
 
 ```
-ilink.py              iLink 协议客户端（上游基线 1.3.2 + v1.1 配额补发补丁）
+ilink.py              iLink 协议客户端（上游基线 1.3.4 + 配额补发补丁）
 daemon.py             独立常驻驱动（上游，示例级）
 examples/muse-hook/   hook 驱动（上游，生产级）
 deploy/               本 fork 新增：systemd 与常驻部署
